@@ -11,9 +11,9 @@ const call = (overrides = {}) => ({ key: 'internal-call-1', direction: 'incoming
   startMs: Date.parse('2026-12-01T10:00:00Z'), durationMs: 12500,
   peer: '+12025550100', ...overrides });
 
-test('schema blocks every production decode', () => {
-  assert.equal(schema.verified, false);
-  assert.throws(() => schema.decode(reports[1].items[0]), /VOICE_SCHEMA_UNVERIFIED/);
+test('v0.1 ignores non-call envelopes without inventing fields', () => {
+  assert.equal(schema.officialSchemaVerified, false);
+  assert.deepEqual(schema.decode(reports[1].items[0]), []);
 });
 test('timestamps and milliseconds preserved; stable Calendar ID; no phone leakage', () => {
   const resource = core.event(call(), core.contacts(people), digest);
@@ -25,7 +25,7 @@ test('timestamps and milliseconds preserved; stable Calendar ID; no phone leakag
   assert.ok(!JSON.stringify(resource).includes('12025550100'));
 });
 test('incoming and outgoing supported internally; missed/zero duration not fabricated', () => {
-  assert.match(core.event(call({ direction: 'outgoing' }), {}, digest).summary, /outgoing/);
+  assert.match(core.event(call({ direction: 'outgoing' }), {}, digest).summary, /Uscita/);
   assert.equal(core.event(call({ direction: 'missed', durationMs: 0 }), {}, digest), null);
   assert.equal(core.event(call({ durationMs: 0 }), {}, digest), null);
   assert.throws(() => core.event(call({ durationMs: -1 }), {}, digest), /INVALID_CALL/);
@@ -66,4 +66,18 @@ test('range enforces retention, order and future bounds', () => {
     ['2026-12-02', '2026-12-01'], ['2026-12-01', '2027-01-01']]) {
     assert.throws(() => core.range(a, b, now), /INVALID_RANGE/);
   }
+});
+test('minimum duration excludes shorter calls and includes exactly five minutes', () => {
+  const resources = [];
+  const env = { names: {}, digest, check() {}, minimumDurationMs: 300000,
+    reports: () => reports[1],
+    decode: () => [0, 299999, 300000, 300001].map((durationMs, index) => call({ key: 'threshold-' + index, durationMs })),
+    upsert: resource => { resources.push(resource); return 'created'; } };
+  const stats = core.run(env, {}, false);
+  assert.equal(stats.calls, 4);
+  assert.equal(stats.zeroDurationSkipped, 1);
+  assert.equal(stats.belowMinimumSkipped, 1);
+  assert.equal(stats.created, 2);
+  assert.equal(resources.length, 2);
+  assert.equal(Date.parse(resources[0].end.dateTime) - Date.parse(resources[0].start.dateTime), 300000);
 });

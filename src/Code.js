@@ -1,27 +1,16 @@
 /* MIT License. Copyright (c) 2026 Yacon. */
 'use strict';
 
-// Edit these settings in the Apps Script editor. Never paste credentials here.
-var CONFIG = Object.freeze({
-  user: 'all',
-  calendarName: 'Google Voice calls',
-  triggerMinutes: 5,
-  overlapHours: 72,
-  initialDays: 7,
-  backfillStart: '', // Explicit ISO timestamp, e.g. 2026-12-01T00:00:00Z
-  backfillEnd: ''
-});
-
 var requestDeadline_ = Infinity;
 
 function setup() {
-  VoiceSchema.requireVerified(); // Must precede calendar creation and trigger installation.
+  VoiceSchema.requireSupported();
   return withLock_(function () {
     config_();
     const p = PropertiesService.getScriptProperties();
     if (!p.getProperty('calendarId')) {
       const calendar = api_('https://www.googleapis.com/calendar/v3/calendars', 'post', {
-        summary: CONFIG.calendarName, timeZone: 'UTC'
+        summary: CONFIG.calendarName, timeZone: CONFIG.calendarTimeZone
       });
       p.setProperty('calendarId', calendar.id);
     }
@@ -29,12 +18,15 @@ function setup() {
     const old = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sync');
     ScriptApp.newTrigger('sync').timeBased().everyMinutes(CONFIG.triggerMinutes).create();
     old.forEach(t => ScriptApp.deleteTrigger(t));
-    return { installed: true };
+    const result = { installed: true, triggerMinutes: CONFIG.triggerMinutes,
+      schemaMode: VoiceSchema.mode, officialSchemaVerified: false };
+    console.log(JSON.stringify(result));
+    return result;
   });
 }
 
 function sync() {
-  VoiceSchema.requireVerified();
+  VoiceSchema.requireSupported();
   return withLock_(function () {
     config_();
     const p = PropertiesService.getScriptProperties();
@@ -48,16 +40,19 @@ function sync() {
     const result = run_(window, false);
     // No advancement after partial failure, timeout or any incomplete pagination.
     p.setProperty('cursor', window.end);
+    console.log(JSON.stringify(result));
     return result;
   });
 }
 
 function backfill(start, end) {
-  VoiceSchema.requireVerified();
+  VoiceSchema.requireSupported();
   return withLock_(function () {
     config_();
     const window = VoiceCore.range(start || CONFIG.backfillStart, end || CONFIG.backfillEnd, Date.now());
-    return run_(window, false); // Never move the incremental cursor.
+    const result = run_(window, false); // Never move the incremental cursor.
+    console.log(JSON.stringify(result));
+    return result;
   });
 }
 
@@ -67,17 +62,7 @@ function diagnosticDryRun() {
     const now = Date.now();
     const window = VoiceCore.range(new Date(now - CONFIG.initialDays * VoiceCore.DAY).toISOString(),
       new Date(now).toISOString(), now);
-    if (VoiceSchema.verified) return run_(window, true);
-    const check = deadline_();
-    const result = { schemaVerified: false, calendarWrites: 0, activities: 0, events: 0,
-      status: 'VOICE_SCHEMA_UNVERIFIED' };
-    // Counts only. Never return event/parameter names, values, phone numbers or raw errors.
-    VoiceCore.pages(token => reports_(window, token), page => {
-      (page.items || []).forEach(a => {
-        result.activities++;
-        result.events += (a.events || []).length;
-      });
-    }, check);
+    const result = run_(window, true);
     console.log(JSON.stringify(result));
     return result;
   });
@@ -93,10 +78,14 @@ function uninstall() {
 }
 
 function config_() {
+  try { new Intl.DateTimeFormat('en', { timeZone: CONFIG.calendarTimeZone }); }
+  catch (ignored) { throw new Error('INVALID_CALENDAR_TIMEZONE'); }
   if (!['all'].includes(CONFIG.user) && !/^[^\s/@]+@[^\s/@]+$/.test(CONFIG.user)) {
     throw new Error('INVALID_USER');
   }
-  if (![1, 5, 10, 15, 30].includes(CONFIG.triggerMinutes) ||
+  if (!Number.isFinite(CONFIG.minimumDurationMinutes) || CONFIG.minimumDurationMinutes < 0 ||
+      !Number.isSafeInteger(CONFIG.minimumDurationMinutes * 60000) ||
+      ![1, 5, 10, 15, 30].includes(CONFIG.triggerMinutes) ||
       !Number.isFinite(CONFIG.overlapHours) || CONFIG.overlapHours <= 0 || CONFIG.overlapHours > 4296 ||
       !Number.isFinite(CONFIG.initialDays) || CONFIG.initialDays <= 0 || CONFIG.initialDays > 179) {
     throw new Error('INVALID_CONFIG');
@@ -138,13 +127,19 @@ function run_(window, dry) {
     personFields: 'names,phoneNumbers', pageSize: 1000, pageToken: token,
     sources: 'READ_SOURCE_TYPE_CONTACT'
   }), page => contactPages.push(page), check);
-  return VoiceCore.run({
-    check, names: VoiceCore.contacts(contactPages),
+  const result = VoiceCore.run({
+    check, names: VoiceCore.contacts(contactPages), minimumDurationMs: CONFIG.minimumDurationMinutes * 60000,
     reports: reports_, decode: activity => VoiceSchema.decode(activity),
     digest: key => Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, key,
       Utilities.Charset.UTF_8).map(b => ('0' + ((b + 256) % 256).toString(16)).slice(-2)).join(''),
     upsert: event => upsert_(calendarId, event)
   }, window, dry);
+  result.dryRun = dry;
+  result.calendarWrites = result.written;
+  result.schemaMode = VoiceSchema.mode;
+  result.officialSchemaVerified = false;
+  result.minimumDurationMinutes = CONFIG.minimumDurationMinutes;
+  return result;
 }
 
 function upsert_(calendarId, event) {
@@ -154,7 +149,7 @@ function upsert_(calendarId, event) {
   try { existing = api_(url, 'get'); }
   catch (error) { if (error.message !== 'API_HTTP_404') throw error; }
   if (!existing) {
-    try { api_(base, 'post', event, { sendUpdates: 'none' }); return; }
+    try { api_(base, 'post', event, { sendUpdates: 'none' }); return 'created'; }
     catch (error) { if (error.message !== 'API_HTTP_409') throw error; }
     // Includes retry after an insert committed but its response was lost.
     existing = api_(url, 'get');
@@ -162,9 +157,16 @@ function upsert_(calendarId, event) {
   if (existing.status === 'cancelled') throw new Error('EVENT_DELETED');
   if (!existing.extendedProperties || !existing.extendedProperties.private ||
       existing.extendedProperties.private.source !== 'google-voice-to-calendar') throw new Error('EVENT_COLLISION');
+  const same = ['summary', 'description', 'visibility', 'transparency'].every(key => existing[key] === event[key]) &&
+    existing.start && existing.end && Date.parse(existing.start.dateTime) === Date.parse(event.start.dateTime) &&
+    Date.parse(existing.end.dateTime) === Date.parse(event.end.dateTime) &&
+    existing.reminders && existing.reminders.useDefault === false &&
+    !(existing.reminders.overrides || []).length;
+  if (same) return 'unchanged';
   const body = Object.assign({}, event);
   delete body.id;
   api_(url, 'patch', body, { sendUpdates: 'none' });
+  return 'updated';
 }
 
 function api_(url, method, body, query) {

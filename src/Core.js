@@ -32,15 +32,23 @@ var VoiceCore = (() => {
     // Calendar requires a strictly later end; do not fabricate one for missed calls.
     if (call.durationMs === 0) return null;
     const id = 'a' + digest(call.key);
+    const number = typeof call.peer === 'string' && /^\+?[\d ()-]{6,40}$/.test(call.peer) ?
+      call.peer.replace(/[ ()-]/g, '') : '';
+    const contact = names[phone(call.peer)] || number || 'Numero sconosciuto';
+    const labels = { incoming: '↙ Entrata', outgoing: '↗ Uscita', missed: '📵 Persa' };
+    const description = [labels[call.direction], 'Interlocutore: ' + contact,
+      'Durata: ' + (call.durationMs / 1000) + ' s'];
+    if (call.timingBasis === 'audit-time') description.push(
+      'Versione 0.1 sperimentale: inizio basato sul timestamp audit Google Voice; durata interpretata in millisecondi. Il secondo esatto di inizio non è verificato ufficialmente.');
     return {
       id,
-      summary: 'Voice ' + call.direction + ' — ' + (names[phone(call.peer)] || 'Unknown contact'),
-      description: 'Synchronized Google Workspace Voice call.',
+      summary: labels[call.direction] + ' — ' + contact,
+      description: description.join('\n'),
       start: { dateTime: new Date(call.startMs).toISOString() },
       end: { dateTime: new Date(call.startMs + call.durationMs).toISOString() },
       visibility: 'private', transparency: 'transparent',
-      reminders: { useDefault: false },
-      extendedProperties: { private: { source: 'google-voice-to-calendar', version: '1' } }
+      reminders: { useDefault: false, overrides: [] },
+      extendedProperties: { private: { source: 'google-voice-to-calendar', version: '0.1.0' } }
     };
   }
   function pages(fetchPage, visit, check) {
@@ -64,16 +72,28 @@ var VoiceCore = (() => {
     return { start: new Date(a).toISOString(), end: new Date(b).toISOString() };
   }
   function run(env, window, dry) {
-    const stats = { activities: 0, calls: 0, written: 0, zeroDurationSkipped: 0 };
+    const stats = { activities: 0, calls: 0, written: 0, eligibleCalls: 0, zeroDurationSkipped: 0, belowMinimumSkipped: 0, ignoredActivities: 0, created: 0, updated: 0, unchanged: 0 };
     pages(token => env.reports(window, token), page => {
       (page.items || []).forEach(activity => {
         env.check();
         stats.activities++;
-        env.decode(activity).forEach(call => {
+        const calls = env.decode(activity);
+        if (!calls.length) stats.ignoredActivities++;
+        calls.forEach(call => {
           stats.calls++;
           const resource = event(call, env.names, env.digest);
           if (!resource) { stats.zeroDurationSkipped++; return; }
-          if (!dry) { env.upsert(resource); stats.written++; }
+          if (call.durationMs < (env.minimumDurationMs || 0)) { stats.belowMinimumSkipped++; return; }
+          stats.eligibleCalls++;
+          if (!dry) {
+            const action = env.upsert(resource);
+            if (action === 'unchanged') stats.unchanged++;
+            else {
+              stats.written++;
+              if (action === 'created') stats.created++;
+              if (action === 'updated') stats.updated++;
+            }
+          }
         });
       });
     }, env.check);

@@ -2,221 +2,230 @@
 
 Maintained by **Yacon** · [MIT license](LICENSE) · Google Apps Script
 
-Synchronize Google Workspace Voice call history into a dedicated Google Calendar
-using official Google APIs, with contact names from Google People.
+**Experimental v0.1:** copies observed Google Workspace Voice incoming and
+outgoing call audit records of at least five minutes into a dedicated Calendar.
+The minimum duration is configurable in a separate Config.gs file.
+It uses official Google APIs only. No scraping, external servers, paid software
+dependencies or telemetry. Google Workspace/Voice subscriptions may cost money.
 
-**Current status: pre-release, schema blocked. This version does not synchronize
-live calls.** Google documents the Reports API `voice` application, but this
-project could not verify an official call event/parameter schema. To honor the
-requirement against undocumented fields, `setup()`, `sync()` and `backfill()`
-stop before doing any work. No trigger or calendar is created. The diagnostic
-can query audit counts safely. See [the verification report](docs/SCHEMA.md).
-Do not use this release expecting automatic call history or bypass the gate.
+Titles are **↙ Entrata — contact name** or **↗ Uscita — contact name**, falling
+back to the phone number when the installing user's Google People contacts have
+no match. The calendar event has a start/end and the description includes its
+recorded duration in seconds. Normal execution logs contain counts only.
 
-## What is implemented
+## What v0.1 does and does not establish
 
-A small dependency-free engine and Google API adapter, ready for a documented
-Voice decoder: paginated reports and contacts, deterministic SHA-256 Calendar
-IDs, conflict recovery, updates to existing owned events, bounded retries with
-jitter, script locking, overlapping windows, historical date ranges, user
-filtering and a configurable five-minute trigger installer. Runtime uses four
-JavaScript files and a manifest. No scraping, external servers, telemetry,
-recordings, SMS copying, or paid software dependencies.
+The user supplied actual parameter/event shapes and requested this empirical
+v0.1 after confirming that a raw incoming duration of 48000 corresponds to 48
+seconds and the displayed minute matches the audit time in Europe/Rome.
+This version interprets PARAM_DURATION as milliseconds and **uses the audit
+occurrence timestamp as the event start**. That is a disclosed experimental
+timing policy: the second-exact call start/end semantics are not officially
+verified, and one matching displayed minute is not proof of those semantics.
+The description of every synchronized event carries that limitation.
 
-Incoming and outgoing calls are represented by the internal test contract;
-**their live API mapping is not implemented**. Missed-call classification is
-also unverified. Zero-duration calls are counted and skipped because Calendar
-requires a later end; durations and call timestamps are never invented.
-Automated tests validate engine behavior, not a live Google tenant.
+The Reports API documents `voice` and the generic Activity envelope. A public
+Voice-specific event schema mapping has not been verified. See
+[docs/SCHEMA.md](docs/SCHEMA.md) for sources, observations and remaining gaps.
+This version uses only actually observed identifiers; it does not invent an
+outgoing event name, missed-call classification or separate call identifier.
+Positive-duration outgoing timing is not yet validated against a live call;
+the provided outgoing examples had zero duration.
 
-## Try diagnostics without a terminal
+Supported observed events: EVENT_TYPE_CALL / INCOMING_CALL_RECEIVED and
+OUTGOING_CALL_MADE, with eventStatus SUCCEEDED and a valid duration. SUCCEEDED
+is an audit-event status, not proof of a missed/answered outcome. All other
+audit event types, including network statistics and number provisioning, are
+ignored. Calls with duration zero are counted and skipped because Calendar
+requires an end after start. They are not labeled missed or given a fake minute.
+Missed-call classification, transfers, ring groups and unobserved event types
+are outside v0.1 support. Schema changes can cause failures; malformed recognized
+records stop the run without advancing the cursor.
 
-Ask your Workspace administrator to help with API access. Installing this
-project is not a way to gain audit access as a regular Workspace user.
+## Install without a terminal
+
+If upgrading an existing copy, keep that Apps Script project so its stored
+calendar ID and cursor remain available. Save any customized CONFIG settings.
+The runtime bundle below replaces the old separate Code/Core/VoiceSchema/
+Diagnostics script files: keep **one** Code.gs containing that bundle, plus the
+separate **Config.gs** settings file. Remove the old duplicate Script files.
+Keep the manifest as its own file. No duplicate CONFIG definition should remain.
 
 1. Sign in to the Workspace account authorized to read Voice audit logs. Open
-   [Apps Script](https://script.google.com/), choose **New project**, and name it
-   `google-voice-to-calendar`.
-2. Replace the default Code.gs contents with [src/Code.js](src/Code.js). Add two
-   Script files named Core and VoiceSchema, pasting [Core.js](src/Core.js) and
-   [VoiceSchema.js](src/VoiceSchema.js) respectively. Apps Script uses `.gs` in
-   the editor; the source `.js` files contain the same JavaScript.
-3. Open **Project Settings**, enable **Show appsscript.json manifest file in
-   editor**, and replace its contents with [the manifest](src/appsscript.json).
-4. In Project Settings, associate a standard Google Cloud project that your
-   administrator controls. In that project's APIs & Services library, enable
-   **Admin SDK API**, **Google Calendar API**, and **People API**. Configure an
-   internal OAuth consent audience for your organization as needed. Your admin
-   may need to allow the app/scopes under Workspace API controls. No service
-   account, domain-wide delegation, API key, or external server is required.
-5. At the top of Code.gs, change `user: 'all'` to the primary Workspace email
-   address to restrict audit queries, or keep `all` for organization-wide counts.
-   This filters audit actors; inbound target/recipient coverage is unverified.
-6. Save, choose **diagnosticDryRun** in the function menu and click **Run**.
-   Review Google's permissions carefully and authorize your own reviewed copy.
-   Execution logs show aggregate counts and `VOICE_SCHEMA_UNVERIFIED`, with no
-   call values. A successful zero count does not prove complete call coverage.
-7. **Stop here for this release.** Running setup reports the schema block.
-   Check docs/SCHEMA.md for the evidence required before a future working release.
+   [Apps Script](https://script.google.com/), choose **New project** if needed,
+   and name it `google-voice-to-calendar`.
+2. Copy the full [dist/Code.gs](dist/Code.gs) into Code.gs. It includes the
+   integration and diagnostics. Add a Script file named **Config**, copying
+   [dist/Config.gs](dist/Config.gs). In Config.gs, set `user`
+   to your primary Workspace email or keep `all` for organization-wide audit
+   queries. Filtering uses the audit actor, not a proven inbound target mapping.
+   The calendar timezone defaults to Europe/Rome; change calendarTimeZone if needed.
+3. In **Project Settings**, show appsscript.json in the editor and replace its
+   contents with [dist/appsscript.json](dist/appsscript.json).
+4. Associate a standard Google Cloud project in Project Settings. In that exact
+   project's APIs & Services library, enable **Admin SDK API**, **Google Calendar
+   API** and **People API**. Configure internal OAuth consent as needed. Your
+   administrator may have to allow the app/scopes under Workspace API controls.
+   No API key, service account, domain-wide delegation or web app deployment.
+5. Save, select **setup** in the function menu and click **Run**. Review and grant
+   the permissions to your reviewed copy. This creates the dedicated calendar
+   and installs one sync trigger, default every five minutes. Logs show
+   `installed: true`. It does not import history until sync runs.
+6. Select **sync** and click **Run** to import the initial seven days now. Open
+   Google Calendar and enable **Google Voice calls** under your calendars.
+   Logs report created, updated, unchanged, belowMinimumSkipped, zeroDurationSkipped and ignoredActivities.
+   Later executions run automatically. Apps Script scheduling is approximate.
 
-The manifest is designed for the eventual full integration and therefore asks
-for Calendar and contacts permissions even for diagnostics. If using this
-release only for counts, you can remove `calendar.app.created` and
-`contacts.readonly` from your private copy; restore them before future setup.
+By default, calls shorter than five minutes are excluded **before Calendar writes**;
+exactly five minutes is included. For example, a 48-second incoming call and
+zero-second outgoing attempts create no calendar events. Logs count those skips.
+This is the requested duration filter, not an access error or the former schema
+gate. Existing events imported before increasing the threshold are not deleted.
 
-## Diagnose an access error such as API_HTTP_403
+To preview eligible records without writes, run **diagnosticDryRun** before setup.
+It reads contacts and audit data and logs aggregate counts. For zero-duration
+outgoing attempts, expect zeroDurationSkipped rather than calendar events.
 
-Add a Script file named **Diagnostics** in the Apps Script editor and paste
-[src/Diagnostics.js](src/Diagnostics.js) into it. Save, select
-**diagnosticVoiceAccess** in the function menu and click **Run**. No deployment,
-Calendar access or schema bypass is needed. This standalone file also works in
-a separate diagnostic project with only `admin.reports.audit.readonly` and
-`script.external_request` OAuth scopes. It uses CONFIG.user if present, otherwise
-`all`. Existing Code.gs settings do not need to be replaced.
-
-This probe makes one read-only Voice Reports request for the previous seven
-days, with maxResults=1 and no retries. It logs HTTP status, allowlisted Google
-error status/reason codes, a few exact reviewed error messages and troubleshooting
-hints. On success it logs first-page counts and whether more pages exist.
-It does not log call records, arbitrary Google error text, user email, request
-URL, tokens or response metadata. Unknown error reasons are counted, not echoed.
-`OK` only confirms that this request succeeded, not that live sync works.
-
-- `accessNotConfigured` / `SERVICE_DISABLED`: inspect Admin SDK API enablement
-  and configuration in the Cloud project associated with Apps Script.
-- `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT`: inspect manifest
-  scopes and reauthorize; also check the executing account's permissions.
-- Other 403 responses: check Reports privileges of the executing Workspace
-  account, Voice subscription and administrator API controls. A generic 403
-  cannot distinguish these causes. Changing CONFIG.user does not grant access.
-
-The full `diagnosticDryRun` still paginates audit counts and sanitizes errors to
-codes such as `API_HTTP_403`. Use the standalone probe above for access failures.
-
-[Reports authorization guidance](https://developers.google.com/workspace/admin/reports/v1/guides/troubleshoot-authentication-authorization)
-and [Reports scopes](https://developers.google.com/workspace/admin/reports/auth).
-
-## Capture the observed response structure
-
-After `diagnosticVoiceAccess` reports `OK`, replace the contents of Diagnostics.gs
-with the latest [src/Diagnostics.js](src/Diagnostics.js), save and run
-**diagnosticVoiceSchema**. No schema gate is used. It paginates up to ten pages
-of 100 activities from the previous seven days; SCHEMA_PROBE at the bottom of
-the file configures this window and the page limit.
-
-Logs contain a summary and one `voice-schema-field` JSON row per observed path.
-Paths include observed event names/types, parameter names and nested message
-structures. Types and string formats (such as RFC 3339 or integer strings) are
-reported without actual values in field rows. A small fixed set of generic category tokens
-is retained if observed, without claiming these are documented Voice enums.
-Field rows omit personal data, timestamps, IDs, response/page tokens and arbitrary
-string values. Up to twenty additional `voice-schema-sample` rows retain actual
-audit timestamps and raw integers from the observed PARAM_DURATION and
-PARAM_RING_DURATION slots, explicitly labeled as unverified units. These rows
-also report technical event status and per-run aliases for phones, actors,
-activity identifiers and resources. They do not contain the underlying phone
-numbers, email addresses or identifiers. Sampled event types are those observed
-in the supplied shapes (call and client network statistics); no call decoder
-or field semantics are inferred. `maxSamples` controls the sample cap;
-`samplesOmitted` reports additional eligible rows beyond that cap. Suspicious labels are redacted; `redactedLabels` counts them.
-
-Copy the summary and field rows to share the observed structure. The Apps Script
-execution log itself may have display/retention limits. Per-row output avoids
-a single oversized JSON entry, but large captures may still require shorter
-windows. Local guards cap depth, visited nodes, unique paths, pages and runtime;
-check `truncated`, `hasMorePages` and `windowFullyRead` before interpreting output.
-A field absent from these observations might exist in other event types.
-**This is an observed structure, not an official schema or verification of units,
-call timestamps, identity or enum meanings.** Implementing the live decoder
-still requires the official evidence in docs/SCHEMA.md. A 403 yields access-error
-details and no observed schema; enable Admin SDK API or resolve other reported
-access issues before collecting shapes.
+To retain the separate-file installation instead of using the bundle, replace
+all source Script files from src/ (Code, Config, Core, VoiceSchema and Diagnostics) plus
+the manifest. Do not combine both installation styles in one project.
 
 ## Functions and settings
 
-| Function | Current behavior / engine behavior after schema verification |
+| Function | Behavior |
 | --- | --- |
-| `setup()` | Blocked; installer code creates one app-owned dedicated calendar and one `sync` trigger, default every five minutes. Re-running replaces this user's sync triggers. |
-| `sync()` | Blocked; engine reads initial seven days, then last successful cursor minus 72 hours; commits captured run end only on full success. |
-| `backfill(start, end)` | Blocked; validates explicit ISO timestamps within 180 days and preserves incremental cursor. Use small ranges for quotas. |
-| `diagnosticVoiceSchema()` | Paginated observed response shapes with masked personal values; no Calendar writes or schema gate. |
-| `diagnosticVoiceAccess()` | One-page read-only access probe with privacy-filtered HTTP diagnostics; available even while the schema is blocked. |
-| `diagnosticDryRun()` | Read-only paginated audit counts today; no calendar writes, trigger creation, contact reads or cursor mutation. |
-| `uninstall()` | Removes current installer's `sync` triggers; keeps calendar, events, calendar ID and cursor for safe reinstall. |
+| setup() | Creates/reuses one app-created calendar and replaces this installer's sync triggers. |
+| sync() | Imports initial seven days, then replays from last successful cursor minus 72 hours; commits captured run end only on full success. |
+| backfill(start, end) | Imports explicit ISO timestamp range within retention; does not move incremental cursor. |
+| diagnosticDryRun() | Reads contacts/reports; decodes supported calls; logs counts without Calendar writes, cursor changes or trigger creation. |
+| diagnosticVoiceAccess() | One-page access probe with privacy-filtered HTTP status and error details. |
+| diagnosticVoiceSchema() | Bounded, paginated shape capture and privacy-filtered empirical samples. |
+| uninstall() | Removes this installer's sync triggers, preserving calendar, events, ID and cursor. |
 
-Edit CONFIG in Code.gs. `triggerMinutes` supports 1, 5, 10, 15, 30; `overlapHours`
-defaults to 72; `initialDays` defaults to 7 (maximum 179). `backfillStart` and
-`backfillEnd` let non-developers choose dates then select backfill in the Run
-menu without passing function arguments. Date strings must include a timezone,
-for example `2026-12-01T00:00:00Z`. After changing the trigger interval in a future
-verified version, rerun setup. Apps Script scheduling is approximate, not an
-exact five-minute guarantee. A trigger executes as its creator, using that
-account's contacts and audit access. Use one installer per project; locks do
-not coordinate separate projects, and another user's triggers are not visible.
+Edit **Config.gs** then save. These two settings are independent:
 
-## Reliability, privacy and limitations
+```js
+triggerMinutes: 5,          // How often synchronization runs
+minimumDurationMinutes: 5,  // Minimum recorded call length; equality is included
+```
 
-- Reports are audit records, not the consumer Voice inbox or a guaranteed full
-  call-history export. [Voice log events](https://knowledge.workspace.google.com/admin/reports/voice-log-events)
-  require a Voice subscription and appropriate administrator privileges. Consumer
-  Gmail/Voice accounts are not supported. Workspace edition, Voice licensing,
-  administrative role and API controls may constrain access. The security
-  investigation tool has separate edition requirements; its availability does
-  not prove API schema or completeness. No unsupported claim that Premier is
-  required for this Reports endpoint is made. Google subscriptions may cost
-  money even though this project is free.
-- [activities.list](https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities/list)
-  documents `voice`, actor userKey filtering and pagination. Ring groups,
-  transfers, withheld callers, deleted/renamed users and missed calls need
-  documented semantics before claiming coverage. No fallback to scraping or
-  Takeout is provided.
-- [Audit retention](https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities)
-  is at most 180 days. Backfill cannot recover expired or unreported logs.
-  Logs may arrive late: overlap catches only delays within the configured
-  window; use targeted backfill for older delays. No promise of real-time sync.
-- Failures leave the cursor unchanged; retrying replays safely using IDs, not an
-  ever-growing Script Properties ledger. Existing owned events are patched with
-  latest values. Deleted events/collisions fail the run for manual resolution.
-  A calendar creation response lost before storing its ID can leave an orphan
-  calendar; inspect calendars before repeating setup after that error. Calendar
-  creation itself has no client-supplied idempotency key.
-- [People connections](https://developers.google.com/people/api/rest/v1/people.connections/list)
-  resolves only the installing account's saved contacts, not each audited user's
-  address book, Directory, or Other Contacts. Exact international numbers only;
-  no suffix matching or country guessing. Ambiguous matches use `Contact`,
-  missing matches use `Unknown contact`. Contacts load into memory per run.
-- Event titles may contain contact names. Calendar events are private,
-  transparent, have no guests or reminders, and omit phone numbers. Calendar
-  sharing, delegated access and domain policies still matter: private is not
-  encryption. Do not share the calendar if contact identity is sensitive.
-- No raw service exceptions, tokens, phone numbers or audit payloads are logged.
-  Diagnostics return counts and allowlisted access-error codes/messages only. Properties contain cursor/calendar ID; no
-  contact cache is persisted. Google still processes API calls and maintains
-  its own platform logs; this project has no telemetry endpoint.
-- [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
-  and API quotas apply, including execution time, daily trigger runtime, URL
-  fetches and first-page People quota. Large tenants may exceed this minimal
-  design. Runs stop at a four-minute budget between operations, keep their
-  cursor and can replay; reduce backfill ranges. Permanent permission errors
-  are not retried. Transient network errors, 429, 5xx and rate-limit 403 get up
-  to five attempts; long Retry-After values abort for a later run.
-- Revoke authorization in Google Account security to stop API access; run
-  uninstall first. Delete the dedicated calendar manually only if you want to
-  remove archived events. Reinstall in the same project to preserve identity.
+Changing minimumDurationMinutes needs only Save; changing triggerMinutes also
+needs setup to replace the trigger. Fractional duration thresholds are supported
+when they correspond to whole milliseconds; 0 includes every positive-duration
+call. Lowering the threshold may need backfill for records outside the overlap
+window. It does not create events for zero-duration records.
+
+triggerMinutes supports 1, 5, 10, 15, 30; rerun setup after
+changing it. overlapHours defaults to 72, initialDays to 7 (maximum 179).
+backfillStart/backfillEnd accept explicit timestamps including a timezone, e.g.
+2026-12-01T00:00:00Z, so backfill can be selected in the editor without arguments.
+Use small backfill ranges to stay within execution quotas. After changing user
+filters, backfill the newly selected user's history if it lies before the replay
+window. Use one installing account per project: other users' triggers are not
+visible to the installer, and locks do not coordinate separate projects.
+
+## Contact lookup, privacy and event identity
+
+[People connections](https://developers.google.com/people/api/rest/v1/people.connections/list)
+reads the installing account's saved contacts only, not each audited user's
+address book, Directory or Other Contacts. Exact international matching only;
+no suffix matching or country guessing. Ambiguous names use `Contact`. If no
+name matches, the event displays the supplied phone number, or `Numero sconosciuto`
+when no usable number exists. For incoming records the peer is PARAM_SOURCE;
+for outgoing records it is PARAM_DESTINATION, based on the observed schema.
+
+Events are private, transparent, have no guests or reminders, and contain contact
+names or fallback phone numbers. Calendar sharing, delegation and domain policy
+still matter: private is not encryption. Normal execution logs never contain
+those values. Properties contain calendar ID and cursor; no contact cache or
+call ledger is persisted. Google still processes API calls and maintains its
+own platform logs; this project has no telemetry endpoint.
+
+A deterministic SHA-256 Calendar ID hashes the documented audit identity
+(customer, application, canonicalized occurrence time and uniqueQualifier), plus
+the observed event type/name. One supported call event per activity is required;
+ambiguous activities fail instead of relying on array positions. Resource IDs
+can be shared across different calls and are not used to deduplicate them.
+Replaying the same audit identity does not duplicate its event. Existing owned
+events are updated when values change; identical events cause no Calendar write.
+If Google emits the same physical call as a new audit identity, v0.1 may create
+another event: canonical physical-call IDs and audit correction semantics remain
+unverified. Do not claim global deduplication of all possible call legs.
+
+## Access, licensing, delays and quotas
+
+[Voice log events](https://knowledge.workspace.google.com/admin/reports/voice-log-events)
+require a Voice subscription and appropriate administrator privileges. Consumer
+Gmail/Voice is not supported. Workspace edition, Voice license, role and API
+controls constrain access. The security investigation tool has separate edition
+requirements; its availability does not establish this API's schema or coverage.
+No claim that Premier is required for this Reports endpoint is made. Google
+subscriptions may cost money even though this project is MIT licensed.
+
+[activities.list](https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities/list)
+documents the voice application, actor filtering and pagination.
+[Audit retention](https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities)
+is at most 180 days; backfill cannot recover expired or unreported logs. Delayed
+logs outside the overlap window need backfill. This is not a real-time inbox
+export or a guaranteed complete history of every Voice feature.
+
+Script locking prevents concurrent runs in this project. Partial failures retain
+the cursor; the next run replays safely by audit identity. Deleted events or ID
+collisions fail for manual resolution. A lost calendar-creation response before
+its ID is stored can leave an orphan calendar: inspect calendars before repeating
+setup after such an error. Calendar creation has no client-supplied identity key.
+
+[Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
+and Google API quotas apply: execution time, daily trigger runtime, URL fetches,
+People's first-page quota and per-user/API rates. Contacts load into memory per
+run. Large tenants can exceed this minimal architecture. A four-minute budget
+is checked between operations and before retry sleeps. Network errors, 429, 5xx
+and rate-limit 403 retry up to five times with jitter; long Retry-After values
+abort for a later run. A single in-flight fetch cannot be interrupted. Permanent
+permission errors are not retried. Repeated timeouts need smaller ranges or
+lower volume. Disabling/deleting a trigger does not revoke OAuth access; revoke
+in Google Account security if uninstalling completely. Delete calendar data
+manually only if you intend to remove the archive.
+
+## Troubleshooting and schema diagnostics
+
+For API_HTTP_403, run diagnosticVoiceAccess. It logs HTTP status, allowlisted
+Google error status/reason codes, a few exact reviewed messages and hints.
+accessNotConfigured/SERVICE_DISABLED means check Admin SDK API enablement and
+configuration in the Cloud project associated with this script.
+insufficientPermissions/ACCESS_TOKEN_SCOPE_INSUFFICIENT means inspect manifest
+scopes and reauthorize; also check executing-account privileges. A generic 403
+cannot distinguish role, entitlement and policy issues. Changing CONFIG.user
+does not grant audit privileges.
+
+For research, diagnosticVoiceSchema reads up to ten pages of 100 activities
+from the previous seven days. SCHEMA_PROBE configures limits. Logs have a summary,
+voice-schema-field rows and up to twenty voice-schema-sample rows. Shapes include
+observed event names, parameter names, nested types and string formats. Samples
+retain audit timestamps and selected raw duration integers, technical event status
+and per-run aliases for phones/actors/resources/activity IDs. They omit the real
+phone numbers, emails, identifiers and response/page tokens. Units and timing
+semantics are not established by structural inspection. Unknown labels are
+redacted; guards cap depth, nodes, fields, pages and runtime. Check truncated,
+hasMorePages, windowFullyRead and samplesOmitted before interpreting output.
+Apps Script log display/retention limits still apply. An observed shape is not a
+published official schema; a field missing from a sample may appear elsewhere.
 
 ## OAuth scopes
 
 | Scope suffix | Purpose |
 | --- | --- |
-| `admin.reports.audit.readonly` | Read audit activity; API supplies no Voice-only scope. |
-| `calendar.app.created` | Create/manage app-created secondary calendars only; avoids broad access to existing calendars. |
-| `contacts.readonly` | Resolve saved contact names; no contact writes. |
-| `script.scriptapp` | Manage this installer's triggers. |
-| `script.external_request` | Authenticated REST calls to official Google API hosts. |
+| admin.reports.audit.readonly | Read audit activity; API offers no Voice-only scope. |
+| calendar.app.created | Create/manage app-created secondary calendars only. |
+| contacts.readonly | Resolve saved contact names; no contact writes. |
+| script.scriptapp | Manage this installer's triggers. |
+| script.external_request | Authenticated REST to official Google API hosts. |
 
 See [Calendar scopes](https://developers.google.com/workspace/calendar/api/auth).
 No broad Calendar, Drive, Directory or Gmail permission is requested. REST calls
-avoid additional advanced-service configuration. No web app deployment needed.
+need no advanced-service configuration. A separate access/schema-probe-only copy
+can use just audit.readonly and script.external_request, but setup/sync/dry-run
+require the full manifest above.
 
 ## Developers
 
@@ -226,16 +235,14 @@ Node 22+ (CI uses 24), no dependencies or installation step:
 npm run check
 ```
 
-This runs automated Node tests and a dependency-free baseline linter for syntax,
-whitespace, JSON, scope policy and logging restrictions. Fixtures are explicitly
-synthetic; see [test/fixtures](test/fixtures/README.md).
+This runs tests, baseline lint (syntax, whitespace, JSON, scope/logging policy)
+and rebuilds the syntax-checked runtime bundle, separate settings file and manifest in dist/. Tests use synthetic
+fixtures, including empirically observed labels explicitly marked as such.
+Local mocked Calendar tests do not establish successful writes in a live tenant.
 
 Optional official [clasp](https://developers.google.com/apps-script/guides/clasp):
-create an Apps Script project first, enable Apps Script API in your account,
-copy `.clasp.json.example` to `.clasp.json`, set its Script ID, then run `clasp
-login` and `clasp push` from this directory. The root is `src`; tests/docs stay
-local. Keep `.clasp.json` and login files out of commits. Never put OAuth tokens
-in source. Browser installation above requires no CLI or paid tooling.
-
-Contributions must follow [AGENTS.md](AGENTS.md). The next release needs official
-schema evidence and licensed-tenant validation before claiming working live sync.
+create an Apps Script project, enable Apps Script API in the account, copy
+.clasp.json.example to .clasp.json and set the Script ID. Run clasp login then
+clasp push from this directory. The root is src; tests/docs/dist stay local.
+Keep login files and .clasp.json out of commits. Never put tokens in source.
+Contributions must follow [AGENTS.md](AGENTS.md).

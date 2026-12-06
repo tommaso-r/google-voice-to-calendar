@@ -21,7 +21,7 @@ function runtime() {
     } }
   };
   vm.createContext(context);
-  for (const file of ['Core', 'VoiceSchema', 'Code', 'Diagnostics']) {
+  for (const file of ['Config', 'Core', 'VoiceSchema', 'Code', 'Diagnostics']) {
     vm.runInContext(fs.readFileSync('src/' + file + '.js', 'utf8'), context);
   }
   return { context, data, requests, sleeps, logs, released: () => released, triggers: () => triggerCount };
@@ -30,30 +30,31 @@ function reply(status, body = {}, headers = {}) {
   return { getResponseCode: () => status, getContentText: () => JSON.stringify(body),
     getAllHeaders: () => headers };
 }
-test('setup, sync and backfill gate before side effects; uninstall remains available', () => {
+test('v0.1 exposes the empirical calls mode and preserves data on uninstall', () => {
   const r = runtime();
-  for (const name of ['setup', 'sync', 'backfill']) assert.throws(() => r.context[name](), /VOICE_SCHEMA_UNVERIFIED/);
-  assert.equal(r.requests.length, 0);
-  assert.equal(r.triggers(), 0);
-  assert.equal(r.data.size, 0);
+  assert.equal(r.context.VoiceSchema.officialSchemaVerified, false);
+  assert.equal(r.context.VoiceSchema.mode, 'observed-calls-v0.1');
+  assert.doesNotThrow(() => r.context.VoiceSchema.requireSupported());
   assert.equal(r.context.uninstall().calendarPreserved, true);
+  assert.equal(r.requests.length, 0);
   assert.equal(r.released(), 1);
 });
-test('diagnostic dry run paginates reports only, filters user and logs counts only', () => {
+test('diagnostic dry run reads contacts and reports, filters user and logs counts only', () => {
   const r = runtime();
   r.context.CONFIG = { ...r.context.CONFIG, user: 'synthetic@example.test' };
   const responses = [reply(200, { nextPageToken: 'next', items: [{
     events: [{ name: '+12025550100', parameters: [{ value: '+12025550100' }] }]
   }] }), reply(200)];
   r.context.UrlFetchApp.fetch = (url, options) => {
-    r.requests.push({ url, options }); return responses.shift();
+    r.requests.push({ url, options });
+    return url.includes('people.googleapis.com') ? reply(200, { connections: [] }) : responses.shift();
   };
   const result = r.context.diagnosticDryRun();
   assert.equal(result.activities, 1);
   assert.equal(result.calendarWrites, 0);
-  assert.equal(r.requests.length, 2);
-  assert.match(r.requests[0].url, /users\/synthetic%40example.test\/applications\/voice/);
-  assert.match(r.requests[1].url, /pageToken=next/);
+  assert.equal(r.requests.length, 3);
+  assert.match(r.requests[1].url, /users\/synthetic%40example.test\/applications\/voice/);
+  assert.match(r.requests[2].url, /pageToken=next/);
   assert.ok(r.requests.every(q => q.options.method === 'get'));
   assert.ok(!r.logs.join('').includes('12025550100'));
   assert.equal(r.data.size, 0);
@@ -90,8 +91,6 @@ test('lost insert response recovered through conflict; foreign event protected',
 });
 test('failure retains cursor, lock released; successful overlapping run commits captured end', () => {
   const r = runtime();
-  // Test-only injection; there is no user-accessible schema bypass in the source.
-  r.context.VoiceSchema.requireVerified = () => {};
   r.data.set('cursor', '2026-12-05T00:00:00Z');
   r.context.run_ = () => { throw new Error('sensitive raw error +12025550100'); };
   assert.throws(() => r.context.sync(), /^Error: SYNC_FAILED$/);
@@ -116,7 +115,6 @@ test('busy lock prevents work; uninstall removes only own sync triggers', () => 
 });
 test('installer reuses calendar and replaces only sync triggers at configured interval', () => {
   const r = runtime(); const actions = [];
-  r.context.VoiceSchema.requireVerified = () => {};
   r.context.ScriptApp.getProjectTriggers = () => [{ getHandlerFunction: () => 'sync' },
     { getHandlerFunction: () => 'other' }];
   r.context.ScriptApp.deleteTrigger = trigger => actions.push('delete:' + trigger.getHandlerFunction());
@@ -134,7 +132,6 @@ test('installer reuses calendar and replaces only sync triggers at configured in
 });
 test('backfill never advances cursor and refuses future timestamps', () => {
   const r = runtime();
-  r.context.VoiceSchema.requireVerified = () => {};
   r.data.set('cursor', '2026-12-05T00:00:00Z');
   r.context.run_ = () => ({ written: 2 });
   assert.equal(r.context.backfill('2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z').written, 2);
@@ -280,4 +277,56 @@ test('observed-shape samples retain only audit times and selected raw integers, 
   bounded.context.SCHEMA_PROBE = { days: 7, maxPages: 1, pageSize: 100, maxSamples: 1 };
   bounded.context.UrlFetchApp.fetch = () => reply(200, fixture);
   assert.equal(bounded.context.diagnosticVoiceSchema().samplesOmitted, 1);
+});
+test('full observed incoming sync writes once, resolves People names and replays without extra Calendar writes', () => {
+  const { createHash } = require('node:crypto');
+  const r = runtime();
+  const fixture = structuredClone(require('./fixtures/voice-observed.synthetic.json'));
+  r.context.CONFIG = { ...r.context.CONFIG, minimumDurationMinutes: 0 };
+  fixture.items[0].id.time = '2026-12-05T10:00:00Z';
+  fixture.items[0].events[0].status.eventStatus = 'SUCCEEDED';
+  fixture.items[0].events[0].parameters[0].value = '+12025550100';
+  r.data.set('calendarId', 'synthetic-calendar');
+  r.context.Utilities.DigestAlgorithm = { SHA_256: 'sha256' };
+  r.context.Utilities.Charset = { UTF_8: 'utf8' };
+  r.context.Utilities.computeDigest = (algorithm, key) => Array.from(createHash('sha256').update(key).digest());
+  const calendar = new Map(), writes = [];
+  r.context.UrlFetchApp.fetch = (url, options) => {
+    if (url.includes('admin.googleapis.com')) return reply(200, fixture);
+    if (url.includes('people.googleapis.com')) return reply(200, {
+      connections: [{ names: [{ displayName: 'Synthetic Contact' }], phoneNumbers: [{ value: '+12025550100' }] }]
+    });
+    if (options.method === 'get') {
+      const event = calendar.get(url.split('/').pop());
+      return event ? reply(200, event) : reply(404);
+    }
+    const event = JSON.parse(options.payload);
+    writes.push(options.method);
+    if (options.method === 'post') calendar.set(event.id, event);
+    else calendar.set(url.split('/').pop().split('?')[0], event);
+    return reply(200, event);
+  };
+  const first = r.context.sync();
+  assert.equal(first.created, 1);
+  assert.equal(first.calls, 1);
+  assert.equal(first.ignoredActivities, 2);
+  const second = r.context.sync();
+  assert.equal(second.unchanged, 1);
+  assert.equal(second.calendarWrites, 0);
+  assert.equal(calendar.size, 1);
+  assert.deepEqual(writes, ['post']);
+  assert.equal([...calendar.values()][0].summary, '↙ Entrata — Synthetic Contact');
+  assert.ok(!r.logs.join('').includes('12025550100'));
+  assert.ok(!r.logs.join('').includes('Synthetic Contact'));
+});
+test('separate Config defaults to five-minute duration and rejects invalid thresholds', () => {
+  const r = runtime();
+  assert.equal(r.context.CONFIG.minimumDurationMinutes, 5);
+  assert.equal(r.context.CONFIG.triggerMinutes, 5);
+  for (const minimumDurationMinutes of [-1, NaN, Infinity, '5']) {
+    r.context.CONFIG = { ...r.context.CONFIG, minimumDurationMinutes };
+    assert.throws(() => r.context.config_(), /INVALID_CONFIG/);
+  }
+  r.context.CONFIG = { ...r.context.CONFIG, minimumDurationMinutes: 2.5 };
+  assert.doesNotThrow(() => r.context.config_());
 });

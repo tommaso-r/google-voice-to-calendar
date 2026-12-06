@@ -1,94 +1,97 @@
-# Voice schema verification
+# Voice schema research and v0.1 policy
 
-Checked 2026-12-06. Status: **not verified; live synchronization blocked**.
+Updated 2026-12-06. **Experimental observed incoming/outgoing mapping enabled at
+user request. A published official Voice-specific schema remains unverified.**
 
-This is a research result, not a claim that Voice reports are unavailable. The
-following public sources were inspected before implementing any Voice decoding:
+## Official sources checked before implementation
 
 - [activities.list](https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities/list)
-  lists `voice` in ApplicationName. It documents userKey, startTime, endTime,
-  maxResults, pageToken, nextPageToken, and the generic Activity envelope.
+  lists `voice` and documents actor userKey filtering, startTime/endTime,
+  maxResults/pageToken/nextPageToken, and the generic Activity envelope. Activity
+  identity comprises customerId, applicationName, time and uniqueQualifier.
 - [Activity resource](https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities)
-  documents the audit retention ceiling of 180 days.
+  documents an audit retention ceiling of 180 days.
 - [Voice log events](https://knowledge.workspace.google.com/admin/reports/voice-log-events)
-  documents Admin console labels including call source, destination and duration
-  in milliseconds. **UI labels do not document Reports API parameter keys.**
-- Following the activities.list link to activity parameters led to the Admin
-  event appendix, not a Voice call schema. Searches for a Voice event appendix
-  and call parameters did not find an authoritative mapping. The candidate URL
-  `https://developers.google.com/workspace/admin/reports/v1/appendix/activity/voice`
-  could not be retrieved by the research tool; that is not proof of a 404 or of
-  permanent absence.
+  documents Admin UI call source/destination and a duration label in milliseconds.
+  UI labels do not establish the corresponding Reports parameter keys or exact
+  call-start/answer/end semantics.
+- The activities.list activity-parameters link led to the Admin event appendix.
+  Exact-name searches for the observed Voice event/parameter identifiers did not
+  find an authoritative mapping. The candidate Voice appendix URL could not be
+  retrieved by the research tool; that is not proof of a 404 or permanent absence.
 
-Not established: exact incoming/outgoing/missed event identifiers, exact call
-start and end fields or units, relation of the audit timestamp to call start,
-call identifiers, actor semantics for inbound or group calls, and whether a
-later record updates an earlier call. Generic audit time must not be used as
-call start without documentation. Neither zero duration nor absence of a log
-proves a missed call. No field names have been guessed in this project.
+The original pre-release blocked all synchronization pending public schema
+documentation. The user then supplied tenant probes, confirmed one incoming
+call's duration and displayed minute, and explicitly requested a working v0.1.
+The implementation now makes the narrow empirical choices below. It does not
+represent these as complete official verification or full compliance with the
+original requirement for documented exact call timestamps and missed-call support.
 
-## Observed response structure, 2026-12-06
+## Observed labels and structure
 
-A user ran diagnosticVoiceSchema against their Workspace tenant and supplied
-value-free shape logs: status OK, 3 activities, 1 page, 95 observed paths,
-windowFullyRead true, no truncation and no redacted labels. This confirms access
-and the structure of that sample only. No raw tenant records are retained here.
+The first value-free capture had 3 activities, 1 page, 95 paths, no truncation.
+A later outgoing capture had 6 activities, 1 page, 127 paths, no truncation.
+No raw tenant records or personal identifiers are retained in this repository.
 
 | Observed type / name | Observed parameter slots |
 | --- | --- |
-| EVENT_TYPE_CALL / INCOMING_CALL_RECEIVED | PARAM_DURATION.intValue and PARAM_RING_DURATION.intValue are integer strings; PARAM_SOURCE.value and PARAM_DESTINATION.value are numeric strings; PARAM_CALL_COST.value, PARAM_CALL_RECORDING.value, PARAM_DISCLOSURE_PLAYED.boolValue are present. |
-| EVENT_TYPE_NETWORK_STATISTICS_CLIENT / NETWORK_STATISTICS_CLIENT | PARAM_CALL_PLACED_OR_CALL_RECEIVED.value, PARAM_DURATION.intValue, PARAM_NETWORK_STATISTICS_STR.value, PARAM_SOURCE.value and PARAM_DESTINATION.value are present. |
+| EVENT_TYPE_CALL / INCOMING_CALL_RECEIVED | PARAM_DURATION.intValue and PARAM_RING_DURATION.intValue are integer strings; PARAM_SOURCE.value and PARAM_DESTINATION.value are strings; PARAM_CALL_COST.value, PARAM_CALL_RECORDING.value and PARAM_DISCLOSURE_PLAYED.boolValue are present. |
+| EVENT_TYPE_CALL / OUTGOING_CALL_MADE | The same duration/source/destination slots, plus PARAM_LINKED_NUMBER_CALLED.boolValue, were observed. |
+| EVENT_TYPE_NETWORK_STATISTICS_CLIENT / NETWORK_STATISTICS_CLIENT | PARAM_CALL_PLACED_OR_CALL_RECEIVED.value, PARAM_DURATION.intValue, PARAM_NETWORK_STATISTICS_STR.value and source/destination slots are present. |
 | EVENT_TYPE_PHONE_NUMBER / PHONE_NUMBER_PROVISIONED | UPDATED_PHONE_NUMBER.value and UPDATED_USER.value are present. |
 
-The generic id.time is an RFC 3339 string in this sample. Activities have actor
-fields, event resourceIds/status.eventStatus and resourceDetails. Their values
-were masked. No outgoing or missed-call event names appeared in these logs.
-Neither numeric strings nor the name PARAM_DURATION establish units. Generic
-audit time does not establish call start. Network statistics must not be counted
-as an additional call simply because they also have a duration parameter.
+id.time was RFC 3339, id.uniqueQualifier an integer string, and eventStatus was
+SUCCEEDED in the provided samples. The incoming call and network-statistics
+record shared a timestamp, duration, actor, phone aliases and resource alias.
+Several distinct outgoing attempts also shared the same resource alias.
+**Resource IDs therefore must not be used as unique physical-call IDs.**
 
-Targeted public-documentation searches for the observed exact event/parameter
-names did not find an official Voice-specific mapping. The official Admin UI
-page documents its Duration label in milliseconds but does not map that label
-to the observed Reports parameter or define the ring duration or call-start
-relationship. The release gate remains in place for those unresolved semantics.
-The synthetic observed-shape fixture is only for diagnostic tests.
+The user confirmed an incoming raw duration of 48000 corresponds to 48 seconds
+and a displayed starting minute matching the audit occurrence in Europe/Rome.
+The outgoing examples were self-call attempts with raw duration and ring duration
+both zero. Positive-duration outgoing timing is not empirically confirmed.
+The fixture values and times are synthetic, not copies of these tenant records.
 
-The updated probe emits up to twenty privacy-filtered samples with raw audit
-times, selected raw duration integers (units explicitly unverified), technical
-event status and per-run aliases for actor/phone/resource/activity identifiers.
-Aliases are held only in memory and do not establish global identity stability.
-Compare the samples with a call of known start/end and duration; then collect
-outgoing and unanswered examples when available. That comparison is empirical
-evidence and does not replace the required official schema documentation.
+## Enabled v0.1 choices and limitations
 
-## Release checklist for maintainers
+- Accept only EVENT_TYPE_CALL with the two exact observed call names above and
+  eventStatus SUCCEEDED. Ignore other events, including network statistics.
+  SUCCEEDED describes an audit event; it is not used to infer missed calls.
+- Interpret PARAM_DURATION.intValue as milliseconds. Missing, negative,
+  duplicated, unsafe or malformed durations fail the run without moving cursor.
+  PARAM_RING_DURATION is not added or subtracted from the event interval.
+- Use id.time as the event start, with end = audit time + observed duration.
+  This is a declared **audit-time policy**, not proof of the second-exact call
+  start or whether ringing is included. Every event description discloses it.
+- Incoming peer = PARAM_SOURCE.value; outgoing peer = PARAM_DESTINATION.value.
+  Exact E.164 contact matching only. Unmatched usable numbers may appear in
+  calendar titles/descriptions at the user's request; they are never logged.
+- Hash the documented complete audit identity plus observed event type/name.
+  Canonicalize time representation. Require one supported call event per activity;
+  ambiguous matches fail. Replaying a record is idempotent, but a new audit
+  identity for the same physical call could still create another event.
+- The requested default minimum duration is five minutes, configured separately
+  from trigger cadence. Exactly five minutes is included; shorter positive calls
+  are counted and skipped before Calendar writes. Zero durations are also counted
+  and skipped. Calendar requires an end after start, so no artificial minute or
+  missed-call event is fabricated. Raising a filter does not delete old events.
 
-1. Obtain public official Google documentation identifying call event names,
-   parameter keys, types, units, start/end semantics, outcome semantics and
-   stable identity/update behavior. Cite exact links here. An observed payload
-   or Admin console screenshot alone does not meet this project's requirement.
-2. Implement only that documented mapping in VoiceSchema.js. Handle repeated
-   events, multi-event activities and updates without conflating call legs.
-   Unknown/non-call events must be skipped; malformed recognized calls must
-   fail the run without advancing the cursor. Unknown duration must not become 0.
-3. Emit the **internal** contract `{key, direction, startMs, durationMs, peer}`.
-   `key` must be immutable across retries, overlapping windows and audit updates,
-   namespaced by customer and relevant user/leg if required. It must not be based
-   on mutable direction, duration, page position or array order. Times are Unix
-   milliseconds; peer is international E.164 when known. All of these names are
-   local application fields, never assertions about the API schema.
-4. Add synthetic Voice fixtures based on those sources, test identity and real
-   timestamp/duration conversions, then test in a licensed Workspace tenant.
-5. Replace the unconditional gate with a verified assertion, set `verified`
-   true, and update the status and installation instructions. Merely toggling
-   the flag cannot enable this release: requireVerified still throws.
+These policies allow a limited experimental version using observed real field
+names without inventing outgoing or missed-call identifiers. They do not prove
+transfer/ring-group handling, actor semantics for every Voice feature, missed-call
+classification, or the stability/update behavior of all possible audit records.
 
-## Zero-duration records
+## Next validation and extension work
 
-[Calendar events](https://developers.google.com/workspace/calendar/api/v3/reference/events)
-require end after start. This release's engine counts and skips zero-duration
-records, including internally classified missed calls. It does not create
-one-minute placeholders or all-day events. Full missed-call display with exact
-zero duration cannot be promised with this representation. Change the product
-requirement explicitly before introducing a visual placeholder.
+1. Verify the generated events in a licensed Workspace tenant: calendar creation,
+   People lookup, Calendar writes, rerun without duplicates and trigger execution.
+   Local automated tests use fake services; live Calendar success is not claimed.
+2. Compare positive-duration outgoing and controlled incoming calls with known
+   second-exact dial/answer/end timestamps. A matching displayed minute alone
+   cannot resolve ringing versus talk-start semantics.
+3. Obtain official Google documentation or clarification for event identifiers,
+   duration units, call-start/end meanings, canonical call IDs and audit updates.
+4. Observe and document unanswered/missed outcomes before supporting them. Never
+   classify duration zero or eventStatus SUCCEEDED alone as missed.
+5. Keep future unknown event types out of the decoder until their fields and
+   meanings have evidence. Expand fixtures and tests with explicit provenance.
