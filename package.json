@@ -1,0 +1,10 @@
+{
+  "name": "google-voice-to-calendar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Schema-gated Google Workspace Voice to Calendar Apps Script project",
+  "author": "Yacon",
+  "license": "MIT",
+  "scripts": { "test": "node --test --test-isolation=none", "lint": "node scripts/lint.js", "check": "npm run lint && npm test" },
+  "engines": { "node": ">=22" }
+}

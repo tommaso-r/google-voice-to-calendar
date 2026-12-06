@@ -1,0 +1,6 @@
+[
+  { "kind": "reports#activities", "items": [], "nextPageToken": "synthetic-page-2" },
+  { "kind": "reports#activities", "items": [
+    { "id": { "applicationName": "voice", "customerId": "synthetic-customer", "uniqueQualifier": "100" }, "events": [] }
+  ] }
+]

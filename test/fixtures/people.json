@@ -1,0 +1,4 @@
+[
+  { "connections": [{ "names": [{ "displayName": "Synthetic Contact" }], "phoneNumbers": [{ "canonicalForm": "+12025550100" }] }], "nextPageToken": "contacts-2" },
+  { "connections": [{ "names": [{ "displayName": "Second Contact" }], "phoneNumbers": [{ "value": "+44 20 7946 0100" }] }] }
+]
