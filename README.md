@@ -96,6 +96,34 @@ codes such as `API_HTTP_403`. Use the standalone probe above for access failures
 [Reports authorization guidance](https://developers.google.com/workspace/admin/reports/v1/guides/troubleshoot-authentication-authorization)
 and [Reports scopes](https://developers.google.com/workspace/admin/reports/auth).
 
+## Capture the observed response structure
+
+After `diagnosticVoiceAccess` reports `OK`, replace the contents of Diagnostics.gs
+with the latest [src/Diagnostics.js](src/Diagnostics.js), save and run
+**diagnosticVoiceSchema**. No schema gate is used. It paginates up to ten pages
+of 100 activities from the previous seven days; SCHEMA_PROBE at the bottom of
+the file configures this window and the page limit.
+
+Logs contain a summary and one `voice-schema-field` JSON row per observed path.
+Paths include observed event names/types, parameter names and nested message
+structures. Types and string formats (such as RFC 3339 or integer strings) are
+reported without actual values. A small fixed set of generic category tokens
+is retained if observed, without claiming these are documented Voice enums.
+Personal data, timestamps, IDs, response/page tokens and arbitrary string values
+are omitted. Suspicious labels are redacted; `redactedLabels` counts them.
+
+Copy the summary and field rows to share the observed structure. The Apps Script
+execution log itself may have display/retention limits. Per-row output avoids
+a single oversized JSON entry, but large captures may still require shorter
+windows. Local guards cap depth, visited nodes, unique paths, pages and runtime;
+check `truncated`, `hasMorePages` and `windowFullyRead` before interpreting output.
+A field absent from these observations might exist in other event types.
+**This is an observed structure, not an official schema or verification of units,
+call timestamps, identity or enum meanings.** Implementing the live decoder
+still requires the official evidence in docs/SCHEMA.md. A 403 yields access-error
+details and no observed schema; enable Admin SDK API or resolve other reported
+access issues before collecting shapes.
+
 ## Functions and settings
 
 | Function | Current behavior / engine behavior after schema verification |
@@ -103,6 +131,7 @@ and [Reports scopes](https://developers.google.com/workspace/admin/reports/auth)
 | `setup()` | Blocked; installer code creates one app-owned dedicated calendar and one `sync` trigger, default every five minutes. Re-running replaces this user's sync triggers. |
 | `sync()` | Blocked; engine reads initial seven days, then last successful cursor minus 72 hours; commits captured run end only on full success. |
 | `backfill(start, end)` | Blocked; validates explicit ISO timestamps within 180 days and preserves incremental cursor. Use small ranges for quotas. |
+| `diagnosticVoiceSchema()` | Paginated observed response shapes with masked personal values; no Calendar writes or schema gate. |
 | `diagnosticVoiceAccess()` | One-page read-only access probe with privacy-filtered HTTP diagnostics; available even while the schema is blocked. |
 | `diagnosticDryRun()` | Read-only paginated audit counts today; no calendar writes, trigger creation, contact reads or cursor mutation. |
 | `uninstall()` | Removes current installer's `sync` triggers; keeps calendar, events, calendar ID and cursor for safe reinstall. |

@@ -201,3 +201,58 @@ test('probe success logs first-page counts only, and network failures remain san
   assert.ok(!r.logs.join('').includes('secret-token'));
   assert.match(r.context.voiceAccessResult_(403, '<html>secret-token</html>').hint, /non-JSON/);
 });
+test('schema probe captures nested observed shapes and formats without personal values', () => {
+  const r = runtime(); let calls = 0;
+  // Arbitrary synthetic labels exercise inspection; these are not a Voice schema fixture.
+  const pages = [reply(200, { nextPageToken: 'secret-token', items: [{
+    id: { time: '2026-12-01T10:00:00Z' }, actor: { email: 'synthetic@example.test' },
+    events: [{ type: 'SYNTHETIC_TYPE', name: 'SYNTHETIC_EVENT', parameters: [
+      { name: 'SYNTHETIC_DURATION', intValue: '12345' },
+      { name: 'SYNTHETIC_PHONE', value: '+12025550100' },
+      { name: 'SYNTHETIC_GROUP', messageValue: { parameter: [{ name: 'SYNTHETIC_CHILD', boolValue: true }] } },
+      { name: 'SYNTHETIC_CATEGORY', value: 'INCOMING' }
+    ] }]
+  }] }), reply(200, { items: [] })];
+  r.context.UrlFetchApp.fetch = (url, options) => {
+    calls++; r.requests.push({ url, options }); return pages.shift();
+  };
+  const result = r.context.diagnosticVoiceSchema();
+  assert.equal(result.windowFullyRead, true);
+  assert.equal(result.pages, 2);
+  assert.equal(result.activities, 1);
+  assert.equal(calls, 2);
+  assert.match(r.requests[1].url, /pageToken=secret-token/);
+  const logs = r.logs.join('\n');
+  for (const secret of ['12025550100', 'synthetic@example.test', 'secret-token', '2026-12-01', '12345']) {
+    assert.ok(!logs.includes(secret));
+  }
+  for (const shape of ['SYNTHETIC_EVENT', 'SYNTHETIC_DURATION', 'SYNTHETIC_CHILD', 'rfc3339', 'integer-string', 'INCOMING']) {
+    assert.ok(logs.includes(shape));
+  }
+  assert.equal(r.data.size, 0);
+  assert.equal(r.triggers(), 0);
+});
+test('schema probe reports 403 details and bounded, partial or repeated pages honestly', () => {
+  const r = runtime();
+  r.context.UrlFetchApp.fetch = () => reply(403, { error: { errors: [{ reason: 'accessNotConfigured' }] } });
+  const denied = r.context.diagnosticVoiceSchema();
+  assert.equal(denied.windowFullyRead, false);
+  assert.equal(denied.accessError.reasons[0], 'accessNotConfigured');
+  assert.equal(denied.observedFieldPaths, 0);
+  r.context.SCHEMA_PROBE = { days: 7, maxPages: 1, pageSize: 100 };
+  r.context.UrlFetchApp.fetch = () => reply(200, { nextPageToken: 'loop' });
+  assert.equal(r.context.diagnosticVoiceSchema().windowFullyRead, false);
+  r.context.SCHEMA_PROBE = { days: 7, maxPages: 3, pageSize: 100 };
+  assert.equal(r.context.diagnosticVoiceSchema().status, 'REPEATED_PAGE_TOKEN');
+});
+test('schema probe redacts suspicious labels and caps hostile response depth', () => {
+  const r = runtime();
+  let nested = {};
+  for (let i = 0; i < 30; i++) nested = { child: nested };
+  r.context.UrlFetchApp.fetch = () => reply(200, { events: [{ name: '+12025550100', type: 'synthetic@example.test' }], nested });
+  const result = r.context.diagnosticVoiceSchema();
+  assert.equal(result.truncated, true);
+  assert.ok(result.redactedLabels >= 2);
+  assert.ok(!r.logs.join('').includes('12025550100'));
+  assert.ok(!r.logs.join('').includes('synthetic@example.test'));
+});
