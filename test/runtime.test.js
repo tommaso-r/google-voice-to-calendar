@@ -21,7 +21,7 @@ function runtime() {
     } }
   };
   vm.createContext(context);
-  for (const file of ['Core', 'VoiceSchema', 'Code']) {
+  for (const file of ['Core', 'VoiceSchema', 'Code', 'Diagnostics']) {
     vm.runInContext(fs.readFileSync('src/' + file + '.js', 'utf8'), context);
   }
   return { context, data, requests, sleeps, logs, released: () => released, triggers: () => triggerCount };
@@ -147,4 +147,57 @@ test('request budget stops retries without sleeping beyond deadline', () => {
   r.context.UrlFetchApp.fetch = () => reply(503);
   assert.throws(() => r.context.api_('https://admin.googleapis.com/test', 'get'), /RUN_BUDGET_EXCEEDED/);
   assert.equal(r.sleeps.length, 0);
+});
+test('standalone probe reports safe Google error details without the schema gate', () => {
+  const r = runtime();
+  r.context.UrlFetchApp.fetch = (url, options) => {
+    r.requests.push({ url, options });
+    return reply(403, { error: { status: 'PERMISSION_DENIED',
+      message: 'sensitive +12025550100 synthetic@example.test synthetic-token',
+      errors: [{ reason: 'accessNotConfigured', message: '+12025550100' }], details: [{
+        '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED',
+        metadata: { consumer: 'secret-project', service: 'private' }
+      }] } });
+  };
+  const result = r.context.diagnosticVoiceAccess();
+  assert.equal(result.httpStatus, 403);
+  assert.equal(result.status, 'API_ERROR');
+  assert.equal(result.apiStatus, 'PERMISSION_DENIED');
+  assert.deepEqual(Array.from(result.reasons), ['accessNotConfigured', 'SERVICE_DISABLED']);
+  assert.match(result.hint, /Admin SDK API/);
+  assert.equal(r.requests.length, 1);
+  assert.match(r.requests[0].url, /applications\/voice\?maxResults=1/);
+  for (const secret of ['12025550100', 'example.test', 'synthetic-token', 'secret-project']) {
+    assert.ok(!r.logs.join('').includes(secret));
+  }
+  assert.equal(r.triggers(), 0);
+  assert.equal(r.data.size, 0);
+});
+test('probe recognizes reviewed messages but suppresses arbitrary codes and text', () => {
+  const r = runtime();
+  const result = r.context.voiceAccessResult_(403, JSON.stringify({ error: {
+    status: '+12025550100', message: 'Access denied. You are not authorized to read activity records.',
+    errors: [{ reason: '+12025550100' }, { reason: 'insufficientPermissions' }]
+  } }));
+  assert.equal(result.apiStatus, 'UNKNOWN');
+  assert.equal(result.unrecognizedReasonCount, 1);
+  assert.equal(result.message, 'Access denied. You are not authorized to read activity records.');
+  assert.match(result.hint, /reauthorize/);
+  assert.ok(!JSON.stringify(result).includes('12025550100'));
+});
+test('probe success logs first-page counts only, and network failures remain sanitized', () => {
+  const r = runtime();
+  r.context.UrlFetchApp.fetch = () => reply(200, { items: [{ events: [{ name: '+12025550100' }] }],
+    nextPageToken: 'secret-page-token' });
+  const result = r.context.diagnosticVoiceAccess();
+  assert.equal(result.firstPageOnly, true);
+  assert.equal(result.activitiesOnPage, 1);
+  assert.equal(result.eventsOnPage, 1);
+  assert.equal(result.hasMorePages, true);
+  assert.ok(!r.logs.join('').includes('12025550100'));
+  assert.ok(!r.logs.join('').includes('secret-page-token'));
+  r.context.UrlFetchApp.fetch = () => { throw new Error('secret-token'); };
+  assert.equal(r.context.diagnosticVoiceAccess().status, 'REQUEST_NOT_COMPLETED');
+  assert.ok(!r.logs.join('').includes('secret-token'));
+  assert.match(r.context.voiceAccessResult_(403, '<html>secret-token</html>').hint, /non-JSON/);
 });

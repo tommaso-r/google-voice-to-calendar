@@ -1,5 +1,6 @@
 **/**
 !Core.js
 !Code.js
+!Diagnostics.js
 !VoiceSchema.js
 !appsscript.json

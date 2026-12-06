@@ -19,7 +19,7 @@ A small dependency-free engine and Google API adapter, ready for a documented
 Voice decoder: paginated reports and contacts, deterministic SHA-256 Calendar
 IDs, conflict recovery, updates to existing owned events, bounded retries with
 jitter, script locking, overlapping windows, historical date ranges, user
-filtering and a configurable five-minute trigger installer. Runtime uses three
+filtering and a configurable five-minute trigger installer. Runtime uses four
 JavaScript files and a manifest. No scraping, external servers, telemetry,
 recordings, SMS copying, or paid software dependencies.
 
@@ -64,6 +64,38 @@ for Calendar and contacts permissions even for diagnostics. If using this
 release only for counts, you can remove `calendar.app.created` and
 `contacts.readonly` from your private copy; restore them before future setup.
 
+## Diagnose an access error such as API_HTTP_403
+
+Add a Script file named **Diagnostics** in the Apps Script editor and paste
+[src/Diagnostics.js](src/Diagnostics.js) into it. Save, select
+**diagnosticVoiceAccess** in the function menu and click **Run**. No deployment,
+Calendar access or schema bypass is needed. This standalone file also works in
+a separate diagnostic project with only `admin.reports.audit.readonly` and
+`script.external_request` OAuth scopes. It uses CONFIG.user if present, otherwise
+`all`. Existing Code.gs settings do not need to be replaced.
+
+This probe makes one read-only Voice Reports request for the previous seven
+days, with maxResults=1 and no retries. It logs HTTP status, allowlisted Google
+error status/reason codes, a few exact reviewed error messages and troubleshooting
+hints. On success it logs first-page counts and whether more pages exist.
+It does not log call records, arbitrary Google error text, user email, request
+URL, tokens or response metadata. Unknown error reasons are counted, not echoed.
+`OK` only confirms that this request succeeded, not that live sync works.
+
+- `accessNotConfigured` / `SERVICE_DISABLED`: inspect Admin SDK API enablement
+  and configuration in the Cloud project associated with Apps Script.
+- `insufficientPermissions` / `ACCESS_TOKEN_SCOPE_INSUFFICIENT`: inspect manifest
+  scopes and reauthorize; also check the executing account's permissions.
+- Other 403 responses: check Reports privileges of the executing Workspace
+  account, Voice subscription and administrator API controls. A generic 403
+  cannot distinguish these causes. Changing CONFIG.user does not grant access.
+
+The full `diagnosticDryRun` still paginates audit counts and sanitizes errors to
+codes such as `API_HTTP_403`. Use the standalone probe above for access failures.
+
+[Reports authorization guidance](https://developers.google.com/workspace/admin/reports/v1/guides/troubleshoot-authentication-authorization)
+and [Reports scopes](https://developers.google.com/workspace/admin/reports/auth).
+
 ## Functions and settings
 
 | Function | Current behavior / engine behavior after schema verification |
@@ -71,6 +103,7 @@ release only for counts, you can remove `calendar.app.created` and
 | `setup()` | Blocked; installer code creates one app-owned dedicated calendar and one `sync` trigger, default every five minutes. Re-running replaces this user's sync triggers. |
 | `sync()` | Blocked; engine reads initial seven days, then last successful cursor minus 72 hours; commits captured run end only on full success. |
 | `backfill(start, end)` | Blocked; validates explicit ISO timestamps within 180 days and preserves incremental cursor. Use small ranges for quotas. |
+| `diagnosticVoiceAccess()` | One-page read-only access probe with privacy-filtered HTTP diagnostics; available even while the schema is blocked. |
 | `diagnosticDryRun()` | Read-only paginated audit counts today; no calendar writes, trigger creation, contact reads or cursor mutation. |
 | `uninstall()` | Removes current installer's `sync` triggers; keeps calendar, events, calendar ID and cursor for safe reinstall. |
 
@@ -120,7 +153,7 @@ not coordinate separate projects, and another user's triggers are not visible.
   sharing, delegated access and domain policies still matter: private is not
   encryption. Do not share the calendar if contact identity is sensitive.
 - No raw service exceptions, tokens, phone numbers or audit payloads are logged.
-  Diagnostics return counts only. Properties contain cursor/calendar ID; no
+  Diagnostics return counts and allowlisted access-error codes/messages only. Properties contain cursor/calendar ID; no
   contact cache is persisted. Google still processes API calls and maintains
   its own platform logs; this project has no telemetry endpoint.
 - [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
