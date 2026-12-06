@@ -107,10 +107,18 @@ the file configures this window and the page limit.
 Logs contain a summary and one `voice-schema-field` JSON row per observed path.
 Paths include observed event names/types, parameter names and nested message
 structures. Types and string formats (such as RFC 3339 or integer strings) are
-reported without actual values. A small fixed set of generic category tokens
+reported without actual values in field rows. A small fixed set of generic category tokens
 is retained if observed, without claiming these are documented Voice enums.
-Personal data, timestamps, IDs, response/page tokens and arbitrary string values
-are omitted. Suspicious labels are redacted; `redactedLabels` counts them.
+Field rows omit personal data, timestamps, IDs, response/page tokens and arbitrary
+string values. Up to twenty additional `voice-schema-sample` rows retain actual
+audit timestamps and raw integers from the observed PARAM_DURATION and
+PARAM_RING_DURATION slots, explicitly labeled as unverified units. These rows
+also report technical event status and per-run aliases for phones, actors,
+activity identifiers and resources. They do not contain the underlying phone
+numbers, email addresses or identifiers. Sampled event types are those observed
+in the supplied shapes (call and client network statistics); no call decoder
+or field semantics are inferred. `maxSamples` controls the sample cap;
+`samplesOmitted` reports additional eligible rows beyond that cap. Suspicious labels are redacted; `redactedLabels` counts them.
 
 Copy the summary and field rows to share the observed structure. The Apps Script
 execution log itself may have display/retention limits. Per-row output avoids

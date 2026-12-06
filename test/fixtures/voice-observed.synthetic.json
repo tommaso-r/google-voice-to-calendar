@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "id": { "applicationName": "voice", "customerId": "synthetic-customer", "time": "2026-12-01T10:00:00Z", "uniqueQualifier": "100" },
+      "actor": { "email": "synthetic@example.test" },
+      "events": [{
+        "type": "EVENT_TYPE_CALL", "name": "INCOMING_CALL_RECEIVED", "resourceIds": ["synthetic-resource"],
+        "status": { "eventStatus": "SYNTHETIC_STATUS" },
+        "parameters": [
+          { "name": "PARAM_SOURCE", "value": "12025550100" },
+          { "name": "PARAM_DESTINATION", "value": "12025550101" },
+          { "name": "PARAM_DURATION", "intValue": "12345" },
+          { "name": "PARAM_RING_DURATION", "intValue": "6789" }
+        ]
+      }]
+    },
+    {
+      "id": { "applicationName": "voice", "customerId": "synthetic-customer", "time": "2026-12-01T10:00:20Z", "uniqueQualifier": "101" },
+      "actor": { "email": "synthetic@example.test" },
+      "events": [{
+        "type": "EVENT_TYPE_NETWORK_STATISTICS_CLIENT", "name": "NETWORK_STATISTICS_CLIENT", "resourceIds": ["synthetic-resource"],
+        "parameters": [
+          { "name": "PARAM_SOURCE", "value": "+12025550100" },
+          { "name": "PARAM_DESTINATION", "value": "+12025550101" },
+          { "name": "PARAM_DURATION", "intValue": "12345" }
+        ]
+      }]
+    },
+    { "events": [{ "type": "EVENT_TYPE_PHONE_NUMBER", "name": "PHONE_NUMBER_PROVISIONED" }] }
+  ]
+}

@@ -74,7 +74,7 @@ function voiceAccessResult_(status, text) {
 }
 
 // Limits apply to observations, not to the underlying Google schema.
-var SCHEMA_PROBE = Object.freeze({ days: 7, maxPages: 10, pageSize: 100 });
+var SCHEMA_PROBE = Object.freeze({ days: 7, maxPages: 10, pageSize: 100, maxSamples: 20 });
 
 function diagnosticVoiceSchema() {
   const user = typeof CONFIG !== 'undefined' ? CONFIG.user : 'all';
@@ -85,6 +85,8 @@ function diagnosticVoiceSchema() {
   const limits = { nodes: 0, truncated: false, redactedLabels: 0 };
   const result = { status: 'OK', kind: 'voice-schema-summary', observationalOnly: true,
     calendarWrites: 0, pages: 0, activities: 0, hasMorePages: false, truncated: false };
+  const sampleState = { aliases: new Map(), samples: [], omitted: 0,
+    maxSamples: Number.isInteger(SCHEMA_PROBE.maxSamples) ? SCHEMA_PROBE.maxSamples : 20 };
   let token;
   do {
     if (Date.now() >= deadline) { result.status = 'TIME_BUDGET_REACHED'; break; }
@@ -110,6 +112,7 @@ function diagnosticVoiceSchema() {
     result.pages++;
     result.activities += body && Array.isArray(body.items) ? body.items.length : 0;
     observeVoiceShape_(body, '$', fields, limits, 0);
+    collectVoiceSamples_(body, sampleState);
     token = body && body.nextPageToken;
     result.hasMorePages = Boolean(token);
     if (token && seen.has(token)) { result.status = 'REPEATED_PAGE_TOKEN'; break; }
@@ -119,8 +122,14 @@ function diagnosticVoiceSchema() {
   result.redactedLabels = limits.redactedLabels;
   result.windowFullyRead = result.status === 'OK' && !result.hasMorePages && !result.truncated;
   result.observedFieldPaths = Object.keys(fields).length;
-  result.note = 'Observed shapes only. Values are omitted; undocumented fields and their units are not verified. Empty results do not establish call coverage.';
+  result.sampleCount = sampleState.samples.length;
+  result.samplesOmitted = sampleState.omitted;
+  result.note = 'Observed shapes only. Samples retain audit times and allowlisted raw duration integers; units and timestamp semantics are unverified. Other personal values are omitted or aliased. Empty results do not establish call coverage.';
   console.log(JSON.stringify(result));
+  sampleState.samples.forEach(sample => {
+    const result = sample;
+    console.log(JSON.stringify(result));
+  });
   // One bounded row per path avoids a single huge, truncated log entry.
   Object.keys(fields).sort().forEach(path => {
     const result = { kind: 'voice-schema-field', path, types: [...fields[path].types].sort(),
@@ -171,4 +180,51 @@ function observeVoiceShape_(value, path, fields, limits, depth) {
       observeVoiceShape_(item, path + suffix, fields, limits, depth + 1);
     });
   }
+}
+
+function collectVoiceSamples_(body, state) {
+  const alias = (kind, raw) => {
+    if (typeof raw !== 'string' || !raw) return null;
+    const key = kind + ':' + raw;
+    if (!state.aliases.has(key)) state.aliases.set(key, kind + '-' + (state.aliases.size + 1));
+    return state.aliases.get(key);
+  };
+  const numeric = raw => typeof raw === 'string' && /^\d{1,9}$/.test(raw) ? raw : null;
+  const phoneAlias = raw => typeof raw === 'string' && /^\+?[\d ()-]+$/.test(raw) ?
+    alias('phone', raw.replace(/\D/g, '')) : null;
+  const phoneFormat = raw => typeof raw !== 'string' ? 'missing' :
+    /^\+\d+$/.test(raw) ? 'plus-and-digits' : /^\d+$/.test(raw) ? 'digits-without-plus' : 'other-redacted';
+  (body && Array.isArray(body.items) ? body.items : []).forEach(activity => {
+    (Array.isArray(activity.events) ? activity.events : []).forEach(event => {
+      // Names below were observed in user-supplied shapes, NOT officially verified.
+      if (!['EVENT_TYPE_CALL', 'EVENT_TYPE_NETWORK_STATISTICS_CLIENT'].includes(event.type)) return;
+      if (state.samples.length >= state.maxSamples) { state.omitted++; return; }
+      const params = Array.isArray(event.parameters) ? event.parameters : [];
+      const param = name => params.find(p => p.name === name) || {};
+      const labels = { redactedLabels: 0 };
+      const id = activity.id || {};
+      const auditTime = typeof id.time === 'string' &&
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(id.time) ? id.time : null;
+      const eventStatus = event.status && event.status.eventStatus;
+      const sample = {
+        kind: 'voice-schema-sample', observationalOnly: true,
+        eventType: voiceSchemaLabel_(event.type, labels), eventName: voiceSchemaLabel_(event.name, labels),
+        auditTime, auditTimeMeaning: 'Audit timestamp; relation to call start/end not verified',
+        activityRef: typeof id.uniqueQualifier === 'string' && auditTime ?
+          alias('activity', JSON.stringify([id.customerId, id.applicationName, id.time, id.uniqueQualifier])) : null,
+        actorRef: alias('actor', activity.actor && activity.actor.email),
+        resourceRefs: (Array.isArray(event.resourceIds) ? event.resourceIds : []).slice(0, 20)
+          .map(raw => alias('resource', raw)),
+        sourceRef: phoneAlias(param('PARAM_SOURCE').value),
+        sourceFormat: phoneFormat(param('PARAM_SOURCE').value),
+        destinationRef: phoneAlias(param('PARAM_DESTINATION').value),
+        destinationFormat: phoneFormat(param('PARAM_DESTINATION').value),
+        durationRaw: numeric(param('PARAM_DURATION').intValue),
+        ringDurationRaw: numeric(param('PARAM_RING_DURATION').intValue),
+        durationUnits: 'unverified',
+        eventStatus: typeof eventStatus === 'string' && /^[A-Z_]{1,80}$/.test(eventStatus) ? eventStatus : '<redacted-or-missing>'
+      };
+      state.samples.push(sample);
+    });
+  });
 }

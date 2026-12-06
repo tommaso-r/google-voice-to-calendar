@@ -256,3 +256,28 @@ test('schema probe redacts suspicious labels and caps hostile response depth', (
   assert.ok(!r.logs.join('').includes('12025550100'));
   assert.ok(!r.logs.join('').includes('synthetic@example.test'));
 });
+test('observed-shape samples retain only audit times and selected raw integers, with run-local aliases', () => {
+  const r = runtime();
+  const fixture = require('./fixtures/voice-observed.synthetic.json');
+  r.context.UrlFetchApp.fetch = () => reply(200, fixture);
+  const summary = r.context.diagnosticVoiceSchema();
+  assert.equal(summary.sampleCount, 2);
+  const samples = r.logs.map(line => JSON.parse(line)).filter(row => row.kind === 'voice-schema-sample');
+  assert.equal(samples[0].eventName, 'INCOMING_CALL_RECEIVED');
+  assert.equal(samples[0].auditTime, '2026-12-01T10:00:00Z');
+  assert.equal(samples[0].durationRaw, '12345');
+  assert.equal(samples[0].ringDurationRaw, '6789');
+  assert.equal(samples[0].durationUnits, 'unverified');
+  assert.equal(samples[0].sourceRef, samples[1].sourceRef);
+  assert.equal(samples[0].resourceRefs[0], samples[1].resourceRefs[0]);
+  assert.notEqual(samples[0].activityRef, samples[1].activityRef);
+  assert.equal(samples[0].sourceFormat, 'digits-without-plus');
+  assert.equal(samples[1].sourceFormat, 'plus-and-digits');
+  for (const secret of ['12025550100', '12025550101', 'synthetic-resource', 'synthetic-customer', 'synthetic@example.test']) {
+    assert.ok(!r.logs.join('').includes(secret));
+  }
+  const bounded = runtime();
+  bounded.context.SCHEMA_PROBE = { days: 7, maxPages: 1, pageSize: 100, maxSamples: 1 };
+  bounded.context.UrlFetchApp.fetch = () => reply(200, fixture);
+  assert.equal(bounded.context.diagnosticVoiceSchema().samplesOmitted, 1);
+});

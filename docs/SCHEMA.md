@@ -27,6 +27,41 @@ later record updates an earlier call. Generic audit time must not be used as
 call start without documentation. Neither zero duration nor absence of a log
 proves a missed call. No field names have been guessed in this project.
 
+## Observed response structure, 2026-12-06
+
+A user ran diagnosticVoiceSchema against their Workspace tenant and supplied
+value-free shape logs: status OK, 3 activities, 1 page, 95 observed paths,
+windowFullyRead true, no truncation and no redacted labels. This confirms access
+and the structure of that sample only. No raw tenant records are retained here.
+
+| Observed type / name | Observed parameter slots |
+| --- | --- |
+| EVENT_TYPE_CALL / INCOMING_CALL_RECEIVED | PARAM_DURATION.intValue and PARAM_RING_DURATION.intValue are integer strings; PARAM_SOURCE.value and PARAM_DESTINATION.value are numeric strings; PARAM_CALL_COST.value, PARAM_CALL_RECORDING.value, PARAM_DISCLOSURE_PLAYED.boolValue are present. |
+| EVENT_TYPE_NETWORK_STATISTICS_CLIENT / NETWORK_STATISTICS_CLIENT | PARAM_CALL_PLACED_OR_CALL_RECEIVED.value, PARAM_DURATION.intValue, PARAM_NETWORK_STATISTICS_STR.value, PARAM_SOURCE.value and PARAM_DESTINATION.value are present. |
+| EVENT_TYPE_PHONE_NUMBER / PHONE_NUMBER_PROVISIONED | UPDATED_PHONE_NUMBER.value and UPDATED_USER.value are present. |
+
+The generic id.time is an RFC 3339 string in this sample. Activities have actor
+fields, event resourceIds/status.eventStatus and resourceDetails. Their values
+were masked. No outgoing or missed-call event names appeared in these logs.
+Neither numeric strings nor the name PARAM_DURATION establish units. Generic
+audit time does not establish call start. Network statistics must not be counted
+as an additional call simply because they also have a duration parameter.
+
+Targeted public-documentation searches for the observed exact event/parameter
+names did not find an official Voice-specific mapping. The official Admin UI
+page documents its Duration label in milliseconds but does not map that label
+to the observed Reports parameter or define the ring duration or call-start
+relationship. The release gate remains in place for those unresolved semantics.
+The synthetic observed-shape fixture is only for diagnostic tests.
+
+The updated probe emits up to twenty privacy-filtered samples with raw audit
+times, selected raw duration integers (units explicitly unverified), technical
+event status and per-run aliases for actor/phone/resource/activity identifiers.
+Aliases are held only in memory and do not establish global identity stability.
+Compare the samples with a call of known start/end and duration; then collect
+outgoing and unanswered examples when available. That comparison is empirical
+evidence and does not replace the required official schema documentation.
+
 ## Release checklist for maintainers
 
 1. Obtain public official Google documentation identifying call event names,
