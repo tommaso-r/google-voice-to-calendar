@@ -113,7 +113,7 @@ test('busy lock prevents work; uninstall removes only own sync triggers', () => 
   r.context.LockService.getScriptLock = () => ({ tryLock: () => false });
   assert.equal(r.context.diagnosticDryRun().busy, true);
 });
-test('installer reuses calendar and replaces only sync triggers at configured interval', () => {
+test('installer renames the existing calendar without replacing its ID or creating a duplicate', () => {
   const r = runtime(); const actions = [];
   r.context.ScriptApp.getProjectTriggers = () => [{ getHandlerFunction: () => 'sync' },
     { getHandlerFunction: () => 'other' }];
@@ -122,11 +122,13 @@ test('installer reuses calendar and replaces only sync triggers at configured in
     create: () => actions.push(name + ':' + minutes)
   }) }) });
   r.context.UrlFetchApp.fetch = (url, options) => {
-    r.requests.push({ url, options }); return reply(200, { id: 'app-created-calendar' });
+    r.requests.push({ url, options }); return reply(200, { id: 'app-created-calendar', summary: 'Old name' });
   };
   r.context.setup();
   r.context.setup();
-  assert.equal(r.requests.length, 1);
+  assert.equal(r.context.CONFIG.calendarName, 'Calls');
+  assert.deepEqual(r.requests.map(q => q.options.method), ['post', 'get', 'patch']);
+  assert.deepEqual(JSON.parse(r.requests[2].options.payload), { summary: 'Calls' });
   assert.equal(r.data.get('calendarId'), 'app-created-calendar');
   assert.deepEqual(actions, ['sync:5', 'delete:sync', 'sync:5', 'delete:sync']);
 });

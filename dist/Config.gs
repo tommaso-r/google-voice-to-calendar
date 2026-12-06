@@ -4,7 +4,7 @@
 // Edit these settings in the Apps Script editor. Never paste credentials here.
 var CONFIG = Object.freeze({
   user: 'all',
-  calendarName: 'Google Voice calls',
+  calendarName: 'Calls',
   calendarTimeZone: 'Europe/Rome',
   triggerMinutes: 5, // Sync schedule, independent of call duration
   minimumDurationMinutes: 5, // Calls strictly shorter than this are excluded

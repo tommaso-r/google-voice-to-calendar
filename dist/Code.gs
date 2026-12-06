@@ -177,6 +177,10 @@ function setup() {
         summary: CONFIG.calendarName, timeZone: CONFIG.calendarTimeZone
       });
       p.setProperty('calendarId', calendar.id);
+    } else {
+      const url = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(p.getProperty('calendarId'));
+      const calendar = api_(url, 'get');
+      if (calendar.summary !== CONFIG.calendarName) api_(url, 'patch', { summary: CONFIG.calendarName });
     }
     // Create first: if creation fails, preserve the existing trigger.
     const old = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sync');

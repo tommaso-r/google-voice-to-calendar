@@ -72,7 +72,7 @@ Keep the manifest as its own file. No duplicate CONFIG definition should remain.
    and installs one sync trigger, default every five minutes. Logs show
    `installed: true`. It does not import history until sync runs.
 6. Select **sync** and click **Run** to import the initial seven days now. Open
-   Google Calendar and enable **Google Voice calls** under your calendars.
+   Google Calendar and enable **Calls** under your calendars.
    Logs report created, updated, unchanged, belowMinimumSkipped, zeroDurationSkipped and ignoredActivities.
    Later executions run automatically. Apps Script scheduling is approximate.
 
@@ -102,7 +102,9 @@ the manifest. Do not combine both installation styles in one project.
 | diagnosticVoiceSchema() | Bounded, paginated shape capture and privacy-filtered empirical samples. |
 | uninstall() | Removes this installer's sync triggers, preserving calendar, events, ID and cursor. |
 
-Edit **Config.gs** then save. These two settings are independent:
+Edit **Config.gs** then save. `calendarName` defaults to `Calls`. Rerun setup
+after changing it to rename the existing stored calendar while preserving its
+ID, events and cursor. These two timing settings are independent:
 
 ```js
 triggerMinutes: 5,          // How often synchronization runs
